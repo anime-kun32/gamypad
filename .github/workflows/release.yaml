@@ -225,6 +225,78 @@ jobs:
 
           chmod +x linux-output/assets/gamypad-launcher
 
+      # NEW: Standalone Linux TAR.GZ release
+      - name: Build Linux TAR.GZ
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION="${{ needs.prepare.outputs.version }}"
+          VARIANT="${{ needs.prepare.outputs.variant }}"
+          ARCH="${{ matrix.arch }}"
+
+          SOURCE_DIR="gamypad_pc/dist"
+          STAGING_DIR="linux-output/tarball"
+
+          echo "=== Checking installation scripts ==="
+
+          if [[ ! -f "$SOURCE_DIR/install.sh" ]]; then
+            echo "::error::gamypad_pc/dist/install.sh not found"
+            exit 1
+          fi
+
+          if [[ ! -f "$SOURCE_DIR/uninstall.sh" ]]; then
+            echo "::error::gamypad_pc/dist/uninstall.sh not found"
+            exit 1
+          fi
+
+          echo "Found install.sh and uninstall.sh"
+
+          echo "=== Preparing archive structure ==="
+
+          mkdir -p "$STAGING_DIR/Gamypad"
+          mkdir -p release-assets
+
+          # Copy the complete compiled Flutter Linux bundle.
+          cp -a linux-output/bundle/. \
+            "$STAGING_DIR/Gamypad/"
+
+          # Copy installation scripts from gamypad_pc/dist.
+          install -Dm755 \
+            "$SOURCE_DIR/install.sh" \
+            "$STAGING_DIR/install.sh"
+
+          install -Dm755 \
+            "$SOURCE_DIR/uninstall.sh" \
+            "$STAGING_DIR/uninstall.sh"
+
+          echo "=== Archive contents ==="
+
+          find "$STAGING_DIR" -maxdepth 2 -type f -printf '%P\n' | sort
+
+          # Ensure the main application executable exists.
+          test -x "$STAGING_DIR/Gamypad/gamypad_pc"
+
+          # Create the compressed archive.
+          ARCHIVE="release-assets/Gamypad-${VERSION}-variant${VARIANT}-linux-${ARCH}.tar.gz"
+
+          tar -czf "$ARCHIVE" \
+            -C "$STAGING_DIR" \
+            Gamypad \
+            install.sh \
+            uninstall.sh
+
+          echo "=== Validating archive ==="
+
+          tar -tzf "$ARCHIVE"
+
+          gzip -t "$ARCHIVE"
+          test -s "$ARCHIVE"
+
+          echo "=== TAR.GZ ready ==="
+          ls -lh "$ARCHIVE"
+          sha256sum "$ARCHIVE"
+
       - name: Build AppImage
         if: matrix.arch == 'x86_64'
         working-directory: linux-output
@@ -391,10 +463,8 @@ jobs:
 
               echo "=== Fixing makepkg configuration ==="
 
-              # Remove every existing PKGEXT assignment.
               sed -i -E "/^[[:space:]]*PKGEXT[[:space:]]*=/d" /etc/makepkg.conf
 
-              # Write exactly one valid package extension.
               printf "%s\n" "PKGEXT=.pkg.tar.zst" >> /etc/makepkg.conf
 
               echo "=== Checking makepkg configuration ==="
@@ -421,7 +491,6 @@ jobs:
 
               find /build -maxdepth 1 -type f -name "*.pkg.tar*" -print
 
-              # Select the main package, not the debug package.
               PACKAGE="$(find /build -maxdepth 1 -type f -name "gamypad-[0-9]*.pkg.tar.zst" -print -quit)"
 
               if [[ -z "$PACKAGE" ]]; then
